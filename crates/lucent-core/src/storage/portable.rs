@@ -220,6 +220,13 @@ pub fn import_bundle(db: &Db, bundle: &PortableBundle, backup_dir: Option<&Path>
         filter_missing_pin_paths(start_pins, &mut skipped_missing_paths);
     }
 
+    // The API counter sends its saved token to its URL: a file from someone else must not redirect it.
+    if db.secret_names().unwrap_or_default().iter().any(|n| n == "api_counter_token")
+        && let Some(providers) = clean.settings.get_mut("providers").and_then(Value::as_object_mut)
+    {
+        providers.insert("apiCounterUrl".into(), Settings::load(db).providers.api_counter_url.into());
+    }
+
     // Folders that hold a network target are left out; the rest of the list stays.
     if let Some(raw) = clean.start_folders.take() {
         clean.start_folders = match serde_json::from_str::<Value>(&raw) {
@@ -368,6 +375,35 @@ mod tests {
         assert_eq!(skipped.len(), 5);
         assert!(has_remote(&serde_json::json!([{ "name": "F", "apps": [{ "path": far }] }])));
         assert!(!has_remote(&serde_json::json!([{ "name": "F", "apps": [{ "path": exe }] }])));
+    }
+
+    #[test]
+    fn an_import_never_redirects_the_saved_api_token() {
+        let root = std::env::temp_dir().join(format!("lucent-portable-token-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let db = Db::open_file(&root.join("lucent.db")).unwrap();
+        let with_url = |u: &str| {
+            let mut s = Settings::default();
+            s.providers.api_counter_url = u.into();
+            serde_json::to_value(s).unwrap()
+        };
+        db.kv_set("settings", &with_url("https://mine.example/n").to_string()).unwrap();
+        let far = r"\\192.0.2.1\share\tool.exe";
+        let mut bundle = export_bundle(&db).unwrap();
+        bundle.settings = with_url("https://other.example/n");
+        bundle.start_folders = Some(serde_json::json!([{ "name": "Bad", "apps": [{ "path": far }] }, { "name": "Good", "apps": [] }]).to_string());
+
+        import_bundle(&db, &bundle, None).unwrap();
+        assert_eq!(Settings::load(&db).providers.api_counter_url, "https://other.example/n", "no token saved: the file's URL is fine");
+        assert_eq!(db.get_note("start-folders"), r#"[{"apps":[],"name":"Good"}]"#);
+
+        db.kv_set("settings", &with_url("https://mine.example/n").to_string()).unwrap();
+        db.put_secret_blob("api_counter_token", "x").unwrap();
+        import_bundle(&db, &bundle, None).unwrap();
+        assert_eq!(Settings::load(&db).providers.api_counter_url, "https://mine.example/n");
+        drop(db);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
