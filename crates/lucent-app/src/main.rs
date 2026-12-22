@@ -63,7 +63,6 @@ mod shell;
 mod switcher;
 mod toast;
 mod ui;
-mod update;
 mod widgets;
 mod watch;
 
@@ -1338,8 +1337,6 @@ struct App {
     automations: automations::Automations,
     prayer_due: Option<Instant>,
     calendar_due: Option<Instant>,
-    /// Settings › About « Install and restart »: the verified installer, started once the loop has ended.
-    install: Option<std::path::PathBuf>,
     /// Lucent's own Start menu pins (`kv.start_pins`); None until the user pins or unpins one there.
     start_list: Option<Vec<serde_json::Value>>,
     /// « Annuler la dernière action »: the bar as it was before each change, newest last (30 at most).
@@ -3522,12 +3519,6 @@ impl App {
                 }
             }
             settings::Do::Quit => self.quit(event_loop, concat!("main.rs:", line!())),
-            settings::Do::Install(path) => {
-                // The installer starts from `main` once the taskbar is back and the mutex is released.
-                lucent_core::win32::exit_log(&format!("lucent-obsidian: update, installing {}", path.display()));
-                self.install = Some(path);
-                self.quit(event_loop, concat!("main.rs:", line!()));
-            }
             settings::Do::ResetHistory => self.automations.reset_history(),
             settings::Do::Test(rule) => {
                 let Some(bar) = self.bars.first() else { return };
@@ -4233,9 +4224,8 @@ impl ApplicationHandler<UserEvent> for App {
         // Re-points the Run value at this exe on every start (a moved build keeps launching).
         static AUTOSTART: std::sync::Once = std::sync::Once::new();
         AUTOSTART.call_once(|| set_autostart(self.settings.launch_at_login));
-        static UPDATES: std::sync::Once = std::sync::Once::new();
-        UPDATES.call_once(|| {
-            self.rt.spawn(update::watch(self.host.clone()));
+        static TRAY_HOST: std::sync::Once = std::sync::Once::new();
+        TRAY_HOST.call_once(|| {
             // Live notification-area icons; its window exists only while the taskbar is replaced.
             lucent_core::win32::tray_host::start(self.host.clone());
         });
@@ -4482,13 +4472,6 @@ impl ApplicationHandler<UserEvent> for App {
                 Ok(t) => self.toast(event_loop, t),
                 Err(e) => eprintln!("lucent-obsidian: toast: {e}"),
             },
-            UserEvent::Data(topic, v) if topic == "update:install" => {
-                if let Some(path) = v.as_str() {
-                    lucent_core::win32::exit_log(&format!("lucent-obsidian: update, installing {path}"));
-                    self.install = Some(std::path::PathBuf::from(path));
-                    self.quit(event_loop, concat!("main.rs:", line!()));
-                }
-            }
             UserEvent::Data(topic, v) if topic == "admin:keys" => {
                 let (on, failed) = (widgets::data::flag(&v, "on"), v.get("error").and_then(|e| e.as_str()));
                 match failed {
@@ -5556,7 +5539,6 @@ fn main() {
         automations,
         prayer_due: None,
         calendar_due: None,
-        install: None,
         start_list: db_start_pins.clone(),
         history: Vec::new(),
         undoing: false,
@@ -5578,20 +5560,7 @@ fn main() {
     lucent_core::win32::microphone::release_apps();
     drop(app.bars.drain(..));
     let error = app.error.take();
-    let install = app.install.take();
     drop(app);
-    if let Some(path) = install {
-        // Taskbar restored by `quit`, windows gone: free the mutex so the new version can start, then hand over.
-        drop(instance);
-        if let Err(e) = lucent_core::updater::launch_installer(&path) {
-            lucent_core::win32::exit_log(&format!("lucent-obsidian: update installer failed to start: {e}"));
-            // Smart App Control or an antivirus refused it: start this version again rather than leave no bar at all.
-            if let Ok(exe) = std::env::current_exe() {
-                let _ = std::process::Command::new(exe).spawn();
-            }
-        }
-        return;
-    }
     drop(instance);
     if let Some(err) = error {
         eprintln!("lucent-obsidian: {err}");

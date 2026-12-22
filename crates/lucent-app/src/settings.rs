@@ -1715,24 +1715,6 @@ fn row_title(lang: Lang, i: usize) -> String {
     }
 }
 
-/// The release notes of the `update` topic: its first 6 non-empty lines (Markdown bullets as « • »), each ellipsized
-/// by its label. Pure.
-fn update_notes(v: &serde_json::Value) -> Vec<String> {
-    if !matches!(text(v, "state"), "available" | "downloading" | "verified" | "failed") {
-        return Vec::new();
-    }
-    text(&v["release"], "notes")
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .take(6)
-        .map(|l| match l.strip_prefix("- ").or_else(|| l.strip_prefix("* ")) {
-            Some(rest) => format!("• {rest}"),
-            None => l.trim_start_matches('#').trim().to_string(),
-        })
-        .collect()
-}
-
 /// Rows matching the sidebar search, best first: titles, hints and section names, in `lang` and English.
 fn search(lang: Lang, q: &str) -> Vec<usize> {
     let tb = table();
@@ -1781,8 +1763,6 @@ pub enum Do {
     ExportLayout(isize),
     /// Portable JSON layout/settings import dialog request (owner HWND).
     ImportLayout(isize),
-    /// « Install and restart »: the verified installer.
-    Install(std::path::PathBuf),
     /// Open (and keep open) the real Hidden Icons flyout on the dock while adjusting its icon size.
     PreviewTray,
 }
@@ -2358,18 +2338,10 @@ impl State {
         let tx = ui.at(sb, pad, tw);
         ui.label(title, 16.0, 700, tx, tw, ty, Align::Start, t.text);
         self.grip = [tx - 6.0, ty - 16.0, tw + 12.0, 32.0];
-        // The update check, then the version chip, beside the name (2.x header).
-        let b = [ui.at(sb, pad + tw + 4.0, 24.0), ty - 12.0, 24.0, 24.0];
-        self.hot.push(b);
-        if ui.icon_button(b, glyph::REFRESH, 11.0, t.muted, None) {
-            // The check runs where its answer shows.
-            p.acts.push(Act::UpdateCheck);
-            self.tab = Tab::About;
-            self.confirm = None;
-        }
+        // The version chip, beside the name.
         let v = format!("v{}", env!("CARGO_PKG_VERSION"));
         let vw = ui.measure(&v, 10.5, 600) + 12.0;
-        let vx = ui.at(sb, pad + tw + 32.0, vw);
+        let vx = ui.at(sb, pad + tw + 8.0, vw);
         ui.quad(Quad::new(vx, ty - 9.0, vw, 18.0, veil(&t, 0.06)).radius(9.0).border(1.0, veil(&t, 0.1)));
         ui.label_ltr(&v, 10.5, 600, vx, vw, ty, Align::Center, t.muted);
         let f = [ui.at(sb, pad, iw), ty + 24.0, iw, FIELD_H];
@@ -2584,11 +2556,7 @@ impl State {
                     + if c.data.get("games:hidden").as_u64().unwrap_or(0) > 0 { PILL_H + 10.0 } else { 0.0 }
             }
             Custom::Recipes => FIELD_H + 12.0 + self.presets.len() as f32 * 38.0 + if self.preset_error { 24.0 } else { 0.0 } + RECIPES.len() as f32 * 62.0 + if self.confirm.is_some() { 74.0 } else { 0.0 },
-            Custom::Update => {
-                let v = c.data.get("update");
-                let notes = update_notes(v).len() as f32;
-                46.0 + if notes > 0.0 { notes * 18.0 + 6.0 } else { 0.0 } + if text(v, "state") == "downloading" { 14.0 } else { 0.0 }
-            }
+            Custom::Update => 46.0,
             Custom::Diagnostics => crate::diag::summary(s, c.lang).len() as f32 * 22.0 + 10.0 + PILL_H,
             Custom::Screens => if s.bars_per_screen && self.screens > 1 { PILL_H } else { 0.0 },
             Custom::TraySize => 28.0,
@@ -3256,66 +3224,15 @@ impl State {
         }
     }
 
-    fn update_block(&mut self, ui: &mut Ui, r: [f32; 4], c: &Ctx, p: &mut Pending) {
-        let lang = c.lang;
+    /// The version of this build, and where the original project publishes its own. Nothing is checked or downloaded here.
+    fn update_block(&mut self, ui: &mut Ui, r: [f32; 4], p: &mut Pending) {
         let t = ui.t().clone();
-        let v = c.data.get("update");
-        let state = text(v, "state");
-        let rel = &v["release"];
-        let mb = |b: f64| format::decimal(lang, b / 1_048_576.0, 1);
-        let (status, bad) = match state {
-            "checking" => (native(lang, Text::UpdateChecking).to_string(), false),
-            "latest" => (tr(lang, "update.upToDate").to_string(), false),
-            "no-release" => (native(lang, Text::UpdateNoRelease).to_string(), false),
-            "error" | "failed" => (format!("{} · {}", tr(lang, "update.failed"), text(v, "error")), true),
-            "available" => (native(lang, Text::UpdateAvailable).replace("{version}", text(rel, "version")), false),
-            "downloading" => {
-                let got = num(v, "received").unwrap_or(0.0);
-                (match num(v, "total") { Some(total) => format!("{} / {} MB", mb(got), mb(total)), None => format!("{} MB", mb(got)) }, false)
-            }
-            "verified" => (format!("{} · {}", native(lang, Text::UpdateAvailable).replace("{version}", text(rel, "version")), native(lang, Text::UpdateVerified)), false),
-            _ => (String::new(), false),
-        };
-        // The one action of this state, at the reading end of the first line.
-        let action = match state {
-            "available" | "failed" => Some(native(lang, Text::UpdateDownload).to_string()),
-            "verified" => Some(native(lang, Text::UpdateInstall).to_string()),
-            "checking" | "downloading" => None,
-            _ => Some(tr(lang, "update.check").to_string()),
-        };
-        let aw = action.as_deref().map_or(0.0, |a| pill_w(ui, a, false) + 12.0);
-        let tw = r[2] - aw;
-        let title = format!("Lucent Obsidian {}", crate::update::VERSION);
-        ui.label(&title, 13.0, 600, ui.at(r, 0.0, tw), tw, r[1] + 12.0, Align::Start, t.text);
-        // Found by the background check: a green dot and « update available » after the version.
-        if matches!(state, "available" | "downloading" | "verified" | "failed") {
-            let x = ui.measure(&title, 13.0, 600) + 10.0;
-            let note = native(lang, Text::UpdateAvailable).replace("{version}", text(&v["release"], "version"));
-            ui.quad(Quad::new(ui.at(r, x, 8.0), r[1] + 8.0, 8.0, 8.0, theme::rgba(0x34, 0xC7, 0x59, 1.0)).radius(4.0));
-            ui.label(&note, 11.5, 600, ui.at(r, x + 14.0, (tw - x - 14.0).max(0.0)), (tw - x - 14.0).max(0.0), r[1] + 12.0, Align::Start, theme::rgba(0x34, 0xC7, 0x59, 1.0));
-        }
-        ui.label(&status, 11.5, 400, ui.at(r, 0.0, tw), tw, r[1] + 32.0, Align::Start, if bad { theme::rgba(0xFF, 0x6B, 0x6B, 1.0) } else { t.muted });
-        if let Some(a) = action {
-            if pills(ui, [r[0], r[1], r[2], PILL_H], &[(a, None, state == "verified" || state == "available")], true).is_some() {
-                match state {
-                    "available" | "failed" => p.acts.push(Act::UpdateDownload),
-                    "verified" => p.cmds.push(Do::Install(std::path::PathBuf::from(text(v, "path")))),
-                    _ => p.acts.push(Act::UpdateCheck),
-                }
-            }
-        }
-        let mut y = r[1] + 46.0;
-        if state == "downloading" {
-            let frac = match (num(v, "received"), num(v, "total")) {
-                (Some(g), Some(t)) if t > 0.0 => (g / t) as f32,
-                _ => 0.0,
-            };
-            ui.progress([r[0], y, r[2], 6.0], frac, t.accent);
-            y += 14.0;
-        }
-        for line in update_notes(v) {
-            ui.label(&line, 12.0, 400, ui.at(r, 0.0, r[2]), r[2], y + 9.0, Align::Start, t.text);
-            y += 18.0;
+        let label = "Original releases".to_string();
+        let tw = r[2] - pill_w(ui, &label, false) - 12.0;
+        ui.label(concat!("Lucent Obsidian ", env!("CARGO_PKG_VERSION"), " (hardened fork)"), 13.0, 600, ui.at(r, 0.0, tw), tw, r[1] + 12.0, Align::Start, t.text);
+        ui.label("This build never updates itself.", 11.5, 400, ui.at(r, 0.0, tw), tw, r[1] + 32.0, Align::Start, t.muted);
+        if pills(ui, [r[0], r[1], r[2], PILL_H], &[(label, None, false)], true).is_some() {
+            p.acts.push(Act::Open(format!("{GITHUB_URL}/releases")));
         }
     }
 
@@ -3358,7 +3275,7 @@ impl State {
                     }
                 }
             }
-            Custom::Update => self.update_block(ui, r, c, p),
+            Custom::Update => self.update_block(ui, r, p),
             Custom::Launcher => self.launcher_block(ui, r, s, c, p),
             Custom::TraySize => self.tray_size_block(ui, r, s, p),
             Custom::AiAccounts => self.ai_accounts_block(ui, r, c, p),

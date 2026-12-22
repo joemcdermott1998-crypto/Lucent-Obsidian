@@ -1,16 +1,14 @@
 //! Activity widgets: Recently Opened (ActivityWidgets.tsx: files and folders
 //! in Windows' Recent list, one click to reopen; programs and scripts are only revealed in Explorer by the core).
 
-use chrono::{TimeZone, Timelike};
-use lucent_render::Quad;
+use chrono::TimeZone;
 use serde_json::Value;
 
-use super::data::{list, num, text};
+use super::data::{num, text};
 use super::format;
 use super::ui::{Ui, glyph};
 use super::{Act, Cx, DockWidget, Need, Span};
 use crate::ui::paint::Align;
-use crate::ui::theme::with_alpha;
 
 pub fn make(id: &str) -> Option<Box<dyn DockWidget>> {
     match id {

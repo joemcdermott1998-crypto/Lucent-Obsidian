@@ -224,12 +224,6 @@ pub enum Act {
     FloatFiles(Vec<String>),
     /// Refetch every configured provider (accounts, places or handles changed).
     RefreshAll,
-    /// Settings › About: read the update manifest (answered as `update`).
-    UpdateCheck,
-    /// Download and verify the release the last check found (progress and result as `update`).
-    UpdateDownload,
-    /// Download, then install at once (the Start menu's « Update now »).
-    UpdateNow,
     /// Settings › About: Windows' Save dialog over Settings (its HWND), then the sanitized diagnostics written there.
     DiagExport(isize, &'static str),
 }
@@ -1069,15 +1063,6 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
             });
         }
         Act::RefreshAll => refresh_all(host, rt),
-        Act::UpdateCheck => {
-            rt.spawn(crate::update::check(host.clone()));
-        }
-        Act::UpdateNow => {
-            rt.spawn(crate::update::update_now(host.clone()));
-        }
-        Act::UpdateDownload => {
-            rt.spawn(crate::update::download(host.clone()));
-        }
         Act::DiagExport(owner, lang) => {
             let host = host.clone();
             let lang = lucent_core::i18n::Lang::parse(lang);

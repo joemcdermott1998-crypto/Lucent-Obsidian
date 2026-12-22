@@ -1620,17 +1620,6 @@ impl StartMenu {
             self.profile_renaming = None;
             ui.act(Act::LoadProfiles);
         }
-        // An update found by the background check: a small green « Install and restart » before the profile pill.
-        if matches!(text(cx.data.get("update"), "state"), "available" | "failed") {
-            let end = if cx.rtl { pb[0] + pb[2] + 6.0 } else { pb[0] - 6.0 };
-            let label = tr(cx.lang, Text::UpdateInstall);
-            let (ub, go) = ui.pill_button(end, cy, label, 11.0, !cx.rtl);
-            ui.quad(lucent_render::Quad::new(ub[0], ub[1], ub[2], ub[3], [0.0; 4]).radius(6.0).border(1.0, [0.2, 0.78, 0.35, 0.9]));
-            if go {
-                ui.act(Act::UpdateNow);
-                ui.close_flyout = true;
-            }
-        }
         y + h - top
     }
 }
