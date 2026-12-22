@@ -1,4 +1,16 @@
-# Lucent Obsidian
+# Lucent Obsidian (hardened fork)
+
+A personal fork of [Ayoub-Yone/Lucent-Obsidian](https://github.com/Ayoub-Yone/Lucent-Obsidian) 3.0.26, MIT licensed. Changes:
+
+- **Settings import** refuses pins, icons and Start folders that point to another PC, and cannot redirect a saved API token.
+- **Screen Time** is removed: no app or website logging.
+- **Ollama** is never downloaded or run as an installer: Settings opens ollama.com instead. An Ollama already installed works as before.
+- **No updater**: this build never checks for, downloads or installs a release.
+
+To get the installer: **Actions** > **build** > the latest run > **Artifacts** > **installer**. The rest of this page is the original README; its download links lead to the original app, without these changes.
+
+---
+
 
 A glass bar that replaces the Windows 10 and 11 taskbar (x64). It is the next version of [Lucent](https://github.com/Ayoub-Yone/Lucent), rewritten as one native Rust program: no WebView, no browser engine.
 
