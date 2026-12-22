@@ -230,6 +230,8 @@ pub fn import_bundle(db: &Db, bundle: &PortableBundle, backup_dir: Option<&Path>
     // Folders that hold a network target are left out; the rest of the list stays.
     if let Some(raw) = clean.start_folders.take() {
         clean.start_folders = match serde_json::from_str::<Value>(&raw) {
+            // Nothing to leave out: kept exactly as written.
+            Ok(all) if !has_remote(&all) => Some(raw),
             Ok(Value::Array(mut list)) => {
                 list.retain(|f| {
                     let bad = has_remote(f);
@@ -240,7 +242,6 @@ pub fn import_bundle(db: &Db, bundle: &PortableBundle, backup_dir: Option<&Path>
                 });
                 Some(Value::Array(list).to_string())
             }
-            Ok(other) if !has_remote(&other) => Some(raw),
             _ => None,
         };
     }
