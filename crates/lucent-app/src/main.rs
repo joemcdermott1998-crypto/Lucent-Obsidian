@@ -76,7 +76,7 @@ use std::time::{Duration, Instant};
 use lucent_core::events::{EventSink, Sink};
 use lucent_core::host::{HostRef, SimpleHost};
 use lucent_core::providers::api_poller;
-use lucent_core::win32::{app_search, audio, clipboard, media_smtc, screen_time, telemetry};
+use lucent_core::win32::{app_search, audio, clipboard, media_smtc, telemetry};
 use lucent_core::graphics::{self, dxgi_capture};
 use lucent_core::i18n::{self, Lang};
 use lucent_core::storage::db::Db;
@@ -1695,7 +1695,6 @@ impl App {
             // The per-app mixer runs on the same worker: without it every app volume read failed (empty mixer).
             Need::Audio | Need::Mixer => audio::start(self.sink.clone()),
             Need::Media => media_smtc::start(self.sink.clone()),
-            Need::ScreenTime => screen_time::start(self.host.clone()),
             Need::Clipboard => {
                 if let Err(e) = clipboard::ensure_started(&self.host) {
                     eprintln!("lucent-obsidian: clipboard: {e}");

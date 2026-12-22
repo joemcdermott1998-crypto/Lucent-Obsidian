@@ -253,7 +253,6 @@ fn poll_of(need: Need) -> Option<(&'static str, Option<Duration>)> {
         Need::TopProcesses => ("top", Some(s(3))),
         Need::Details => ("details", Some(s(2))),
         Need::Desktops => ("desktops", Some(s(1))),
-        Need::ScreenTime => ("screen-time", Some(s(60))),
         Need::Tray => ("tray", Some(s(3))),
         // The icons themselves are pushed as they change (`tray_host`); this only notices apps that start or end.
         Need::TrayPinned => ("tray", Some(s(15))),
@@ -282,10 +281,6 @@ fn fetch(need: Need, host: &HostRef) -> Value {
         Need::TopProcesses => value(&telemetry::top_processes(6)),
         Need::Details => value(&telemetry::details()),
         Need::Desktops => value(&desktops::list()),
-        Need::ScreenTime => {
-            let day = chrono::Local::now().format("%Y-%m-%d").to_string();
-            host.db().screen_time_day(&day).map(|d| value(&d)).unwrap_or_default()
-        }
         Need::Tray | Need::TrayPinned => value(&tray_icons::list()),
         Need::Notifications => value(&notifications::list()),
         Need::Recent => value(&recent::list(12)),

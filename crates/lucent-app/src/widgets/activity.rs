@@ -1,4 +1,4 @@
-//! Activity widgets: Screen Time (ScreenTimeWidget.tsx) and Recently Opened (ActivityWidgets.tsx: files and folders
+//! Activity widgets: Recently Opened (ActivityWidgets.tsx: files and folders
 //! in Windows' Recent list, one click to reopen; programs and scripts are only revealed in Explorer by the core).
 
 use chrono::{TimeZone, Timelike};
@@ -14,119 +14,8 @@ use crate::ui::theme::with_alpha;
 
 pub fn make(id: &str) -> Option<Box<dyn DockWidget>> {
     match id {
-        "screen-time" => Some(Box::new(ScreenTime)),
         "recent" => Some(Box::new(Recent)),
         _ => None,
-    }
-}
-
-struct ScreenTime;
-
-fn hourly(day: &Value) -> Vec<f32> {
-    let h: Vec<f32> = list(day, "hourly").iter().map(|v| v.as_f64().unwrap_or(0.0) as f32).collect();
-    if h.len() == 24 { h } else { vec![0.0; 24] }
-}
-
-/// Hour bars from `first` (the current hour in the accent, used hours muted, empty ones on the track). Time runs
-/// left to right in every language.
-fn hour_bars(ui: &mut Ui, r: [f32; 4], values: &[f32], first: usize, now: usize, min_frac: f32) {
-    let t = ui.t();
-    let (accent, muted, track) = (t.accent, t.muted, t.track);
-    let max = values.iter().copied().fold(3600.0, f32::max);
-    let n = values.len() as f32;
-    let gap = 2.0;
-    let w = ((r[2] - gap * (n - 1.0)) / n).max(1.0);
-    for (i, v) in values.iter().enumerate() {
-        let h = (v / max).max(min_frac) * r[3];
-        let c = if first + i == now {
-            accent
-        } else if *v > 0.0 {
-            muted
-        } else {
-            with_alpha(track, track[3] * 0.6)
-        };
-        ui.quad(Quad::new(r[0] + i as f32 * (w + gap), r[1] + r[3] - h, w, h, c).radius(2.0));
-    }
-}
-
-impl DockWidget for ScreenTime {
-    fn tile(&mut self, ui: &mut Ui, r: [f32; 4], span: Span) {
-        let cx = ui.cx;
-        if ui.card(r, true) {
-            ui.toggle_flyout = true;
-        }
-        let day = cx.data.get("screen-time");
-        let (text_c, muted, accent) = (cx.theme.text, cx.theme.muted, cx.theme.accent);
-        let cy = r[1] + r[3] / 2.0;
-        ui.glyph(glyph::HISTORY, 18.0, ui.at(r, 10.0, 18.0) + 9.0, cy, accent);
-        let x = 10.0 + 18.0 + 8.0;
-        let total = if day.is_null() { "–".to_string() } else { format::duration(cx.lang, num(day, "totalSeconds").unwrap_or(0.0)) };
-        let label = cx.t(if span == Span::One { "screenTime.short" } else { "screenTime.label" });
-        let big = cx.size.font + 2.0;
-        // The text column is as wide as its longest line; the histogram takes the rest.
-        let tw = ui.measure(label, cx.size.small, 400).max(ui.measure(&total, big, 600)).min(r[2] - x - 8.0);
-        ui.label(label, cx.size.small, 400, ui.at(r, x, tw), tw, cy - crate::widgets::ls(8.0), Align::Start, muted);
-        ui.label(&total, big, 600, ui.at(r, x, tw), tw, cy + crate::widgets::ls(7.0), Align::Start, text_c);
-        if span == Span::One {
-            return;
-        }
-        let h = hourly(day);
-        let now = cx.now.hour() as usize;
-        // 3x1 shows the whole day; smaller spans the 12 hours leading up to now.
-        let (first, shown) = if span == Span::Three { (0, &h[..]) } else { let f = now.saturating_sub(11); (f, &h[f..f + 12]) };
-        let bx = x + tw + 10.0;
-        let bw = r[2] - bx - 10.0;
-        if bw > 20.0 {
-            let bh = r[3] * 0.62;
-            hour_bars(ui, [ui.at(r, bx, bw), cy - bh / 2.0, bw, bh], shown, first, now, 0.06);
-        }
-    }
-
-    fn flyout_width(&self, _cx: &Cx) -> Option<f32> {
-        Some(280.0)
-    }
-
-    fn flyout(&mut self, ui: &mut Ui, r: [f32; 4]) -> f32 {
-        let cx = ui.cx;
-        let day = cx.data.get("screen-time");
-        let (text_c, muted, faint, accent) = (cx.theme.text, cx.theme.muted, cx.theme.faint, cx.theme.accent);
-        let small = cx.size.small;
-        let mut y = r[1];
-        let total = if day.is_null() { "–".to_string() } else { format::duration(cx.lang, num(day, "totalSeconds").unwrap_or(0.0)) };
-        ui.label(cx.t("common.today"), cx.size.font, 600, r[0], r[2], y + 9.0, Align::Start, text_c);
-        ui.label(&total, cx.size.font, 500, r[0], r[2], y + 9.0, Align::End, muted);
-        y += 26.0;
-        hour_bars(ui, [r[0], y, r[2], 44.0], &hourly(day), 0, cx.now.hour() as usize, 0.05);
-        y += 48.0;
-        let suffix = if cx.lang == lucent_core::i18n::Lang::Fr { " h" } else { ":00" };
-        for (h, align) in [(0, Align::Start), (12, Align::Center), (23, Align::End)] {
-            ui.label_ltr(&format!("{h}{suffix}"), small - 1.0, 400, r[0], r[2], y + 6.0, align, faint);
-        }
-        y += 18.0;
-        let apps = list(day, "topApps");
-        if apps.is_empty() {
-            ui.label(cx.t("screenTime.empty"), small, 400, r[0], r[2], y + 8.0, Align::Start, muted);
-            y += 18.0;
-        } else {
-            let top = num(&apps[0], "seconds").unwrap_or(1.0).max(1.0);
-            for a in apps {
-                let name = a.get("domain").and_then(Value::as_str).unwrap_or_else(|| text(a, "app"));
-                let secs = num(a, "seconds").unwrap_or(0.0);
-                let d = format::duration(cx.lang, secs);
-                let dw = ui.measure(&d, small, 500);
-                ui.label(name, small, 500, ui.at(r, 0.0, r[2] - dw - 8.0), r[2] - dw - 8.0, y + 8.0, Align::Start, text_c);
-                ui.label(&d, small, 500, ui.at(r, r[2] - dw, dw), dw, y + 8.0, Align::Start, muted);
-                ui.progress([r[0], y + 18.0, r[2], 3.0], (secs / top) as f32, accent);
-                y += 28.0;
-            }
-        }
-        y += 4.0;
-        ui.label(cx.t("screenTime.local"), small, 400, r[0], r[2], y + 8.0, Align::Start, faint);
-        y + 16.0 - r[1]
-    }
-
-    fn needs(&self, _open: bool) -> Vec<Need> {
-        vec![Need::ScreenTime]
     }
 }
 
