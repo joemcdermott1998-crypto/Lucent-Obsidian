@@ -146,26 +146,45 @@ fn usable(path: &str) -> bool {
     !path.replace('/', "\\").starts_with("\\\\") && Path::new(path).exists()
 }
 
-// Filters array pin entries (`pinned_apps` / `start_pins`) whose executable or shortcut path does not exist on this PC.
+// Keys of a pin that Windows opens or reads (`iconKey` as soon as the bar draws it, without a click).
+const PIN_TARGETS: [&str; 5] = ["exe", "path", "target", "iconKey", "icon_key"];
+
+// A network share, a device path or a `file:` address: opening one, or only drawing its icon, contacts another PC.
+fn is_remote(target: &str) -> bool {
+    let t = target.trim().trim_matches('"').replace('/', "\\").to_ascii_lowercase();
+    t.starts_with("\\\\") || t.starts_with("\\??\\") || t.starts_with("file:")
+}
+
+// Drops array pin entries (`pinned_apps` / `start_pins`) that point to another PC through any of their fields, and
+// those whose executable or shortcut path does not exist on this PC.
 fn filter_missing_pin_paths(val: &mut Value, skipped: &mut Vec<String>) {
     let Some(arr) = val.as_array_mut() else {
         return;
     };
     arr.retain(|item| {
-        let candidate = ["exe", "path", "target"]
+        let field = |k: &str| item.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+        let bad = PIN_TARGETS
             .iter()
-            .find_map(|k| item.get(*k).and_then(Value::as_str))
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        if let Some(p) = candidate
-            && is_filesystem_path(p)
-            && !usable(p)
-        {
+            .filter_map(|k| field(k))
+            .find(|p| is_remote(p))
+            // Every target must exist, not only the first field found: a real `exe` must not vouch for another `target`.
+            .or_else(|| ["exe", "path", "target"].iter().filter_map(|k| field(k)).find(|p| is_filesystem_path(p) && !usable(p)));
+        if let Some(p) = bad {
             skipped.push(p.to_string());
             return false;
         }
         true
     });
+}
+
+// Start folders are a JSON note of their own: every string in it is checked, whatever the shape around it.
+fn has_remote(val: &Value) -> bool {
+    match val {
+        Value::String(s) => is_remote(s),
+        Value::Array(a) => a.iter().any(has_remote),
+        Value::Object(o) => o.values().any(has_remote),
+        _ => false,
+    }
 }
 
 /// Validates `bundle`, creates an automatic backup if `backup_dir` is provided, sanitizes missing paths,
@@ -199,6 +218,24 @@ pub fn import_bundle(db: &Db, bundle: &PortableBundle, backup_dir: Option<&Path>
     }
     if let Some(start_pins) = clean.start_pins.as_mut() {
         filter_missing_pin_paths(start_pins, &mut skipped_missing_paths);
+    }
+
+    // Folders that hold a network target are left out; the rest of the list stays.
+    if let Some(raw) = clean.start_folders.take() {
+        clean.start_folders = match serde_json::from_str::<Value>(&raw) {
+            Ok(Value::Array(mut list)) => {
+                list.retain(|f| {
+                    let bad = has_remote(f);
+                    if bad {
+                        skipped_missing_paths.push(f.get("name").and_then(Value::as_str).unwrap_or("folder").to_string());
+                    }
+                    !bad
+                });
+                Some(Value::Array(list).to_string())
+            }
+            Ok(other) if !has_remote(&other) => Some(raw),
+            _ => None,
+        };
     }
 
     // Collect every kv entry into one atomic SQLite transaction.
@@ -309,6 +346,28 @@ mod tests {
         drop(src_db);
         drop(dst_db);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_real_exe_never_vouches_for_a_network_target() {
+        let exe = std::env::current_exe().unwrap().to_string_lossy().into_owned();
+        let far = r"\\192.0.2.1\share\tool.exe";
+        let mut pins = serde_json::json!([
+            { "exe": exe, "target": exe, "iconKey": exe, "name": "Fine" },
+            { "exe": exe, "target": far, "name": "Target" },
+            { "exe": exe, "target": exe, "iconKey": far, "name": "Icon" },
+            { "exe": exe, "target": "//192.0.2.1/share/tool.exe", "name": "Slashes" },
+            { "exe": exe, "target": "file://192.0.2.1/share/tool.exe", "name": "File address" },
+            { "exe": exe, "target": r"C:\NoSuchDir\Missing.exe", "name": "Missing" },
+            { "target": r"shell:AppsFolder\App!App", "iconKey": r"shell:AppsFolder\App!App", "name": "Store" }
+        ]);
+        let mut skipped = Vec::new();
+        filter_missing_pin_paths(&mut pins, &mut skipped);
+        let kept: Vec<&str> = pins.as_array().unwrap().iter().filter_map(|p| p["name"].as_str()).collect();
+        assert_eq!(kept, ["Fine", "Store"]);
+        assert_eq!(skipped.len(), 5);
+        assert!(has_remote(&serde_json::json!([{ "name": "F", "apps": [{ "path": far }] }])));
+        assert!(!has_remote(&serde_json::json!([{ "name": "F", "apps": [{ "path": exe }] }])));
     }
 
     #[test]
