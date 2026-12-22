@@ -3153,8 +3153,7 @@ impl State {
                     let (state, action) = match (v["installed"].as_bool(), v["running"].as_bool()) {
                         (_, Some(true)) => ("local.running", None),
                         (Some(true), _) => ("local.stopped", Some(("local.start", Act::LocalStart))),
-                        (Some(false), _) if text(job, "what") == "ollama" && text(job, "status") == "installer" => ("local.installer", None),
-                        (Some(false), _) => ("local.notInstalled", Some(("local.install", Act::LocalInstall))),
+                        (Some(false), _) => ("local.notInstalled", Some(("local.install", Act::Open(lucent_core::providers::local_ai::DOWNLOAD_PAGE.into())))),
                         _ => ("local.checking", None),
                     };
                     let on = v["running"].as_bool() == Some(true);
@@ -3173,7 +3172,6 @@ impl State {
                 }
                 LocalItem::Job => {
                     let what = text(job, "what");
-                    let what = if what == "ollama" { "Ollama" } else { what };
                     let (done, total) = (num(job, "done").unwrap_or(0.0), num(job, "total").unwrap_or(0.0));
                     let line = match job["error"].as_str() {
                         Some(e) => format!("{} · {e}", ui_fill(lang, "local.failed", &[("what", what)])),

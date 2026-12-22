@@ -1,8 +1,8 @@
-//! AI models that run on this PC, through Ollama (ollama.com). Lucent installs Ollama with its own official installer,
+//! AI models that run on this PC, through Ollama (ollama.com). Lucent uses the Ollama already installed,
 //! asks Ollama to download a model, and sends the chat to Ollama's local API (`127.0.0.1:11434`): once a model is
 //! downloaded, its replies never leave the PC.
 //!
-//! One download at a time (the installer or a model), kept in `JOB` so every status answer can show its progress.
+//! One model download at a time, kept in `JOB` so every status answer can show its progress.
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -15,7 +15,8 @@ use super::chat::Turn;
 /// What a local model's id starts with in the chat (`local:gemma3:1b`).
 pub const PREFIX: &str = "local:";
 const API: &str = "http://127.0.0.1:11434";
-const INSTALLER_URL: &str = "https://ollama.com/download/OllamaSetup.exe";
+/// Where Settings sends someone who has no Ollama yet: Lucent never downloads or runs its installer.
+pub const DOWNLOAD_PAGE: &str = "https://ollama.com/download";
 /// A first reply loads the model into memory first, which takes a while on a slow disk.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(300);
 
@@ -32,7 +33,7 @@ pub const SUGGESTED: [(&str, f64, &str, f64); 8] = [
     ("gpt-oss:20b", 14e9, "local.note.large", 3.6 / 21.0),
 ];
 
-/// The download in progress: `what` is a model name, or `ollama` for the installer.
+/// The download in progress: `what` is a model name.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Job {
     pub what: String,
@@ -131,49 +132,6 @@ pub fn start() -> Result<(), String> {
     }
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     cmd.creation_flags(CREATE_NO_WINDOW).spawn().map(drop).map_err(|e| format!("could not start Ollama: {e}"))
-}
-
-/// Downloads Ollama's official installer and opens it (its own window asks before installing). `progress` gets the
-/// job after each piece.
-pub async fn install(progress: impl Fn(&Job)) -> Result<(), String> {
-    if busy() {
-        return Err("a download is already running".into());
-    }
-    let mut job = Job { what: "ollama".into(), status: "downloading".into(), running: true, ..Job::default() };
-    set_job(&job);
-    let r = download_installer(&mut job, &progress).await;
-    job.running = false;
-    match &r {
-        Ok(()) => job.status = "installer".into(),
-        Err(e) => job.error = Some(e.clone()),
-    }
-    set_job(&job);
-    progress(&job);
-    r
-}
-
-async fn download_installer(job: &mut Job, progress: &impl Fn(&Job)) -> Result<(), String> {
-    use std::io::Write;
-    let mut resp = client(Duration::from_secs(1800))?.get(INSTALLER_URL).send().await.map_err(|e| e.to_string())?.error_for_status().map_err(|e| e.to_string())?;
-    job.total = resp.content_length().unwrap_or(0);
-    let path = std::env::temp_dir().join("OllamaSetup.exe");
-    let mut file = std::fs::File::create(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut last = std::time::Instant::now();
-    while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
-        file.write_all(&chunk).map_err(|e| e.to_string())?;
-        job.done += chunk.len() as u64;
-        if last.elapsed() > Duration::from_millis(250) {
-            last = std::time::Instant::now();
-            set_job(job);
-            progress(job);
-        }
-    }
-    drop(file);
-    if job.total > 0 && job.done != job.total {
-        return Err("the download stopped before the end".into());
-    }
-    // Through the shell: an installer that asks for admin rights gets its UAC prompt.
-    crate::win32::apps_enum::shell_open(&path.to_string_lossy(), None).map_err(|e| format!("could not open the installer: {e}"))
 }
 
 /// Has Ollama download `model`, reporting its progress; Ollama keeps a stopped download and resumes it.

@@ -97,7 +97,6 @@ pub enum Act {
     Chat(u64, String, Vec<(String, String)>),
     /// Settings › AI Chat, local models (`providers::local_ai`): every one answers `local-ai` with the whole status.
     LocalStatus,
-    LocalInstall,
     LocalStart,
     LocalPull(String),
     LocalDelete(String),
@@ -832,7 +831,7 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
                 }
             });
         }
-        Act::LocalInstall | Act::LocalPull(_) | Act::LocalDelete(_) => {
+        Act::LocalPull(_) | Act::LocalDelete(_) => {
             let host = host.clone();
             rt.spawn(async move {
                 use lucent_core::providers::local_ai;
@@ -842,7 +841,6 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
                     tokio::spawn(async move { host.emit("local-ai", local_ai::status().await) });
                 };
                 let r = match &act {
-                    Act::LocalInstall => local_ai::install(tick).await,
                     Act::LocalPull(m) => local_ai::pull(m, tick).await,
                     Act::LocalDelete(m) => local_ai::delete(m).await,
                     _ => Ok(()),
